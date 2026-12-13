@@ -31,6 +31,7 @@ import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
 
 import com.influxdb.client.WriteOptions;
+import com.influxdb.exceptions.InfluxException;
 
 import okhttp3.MediaType;
 import okhttp3.Protocol;
@@ -99,6 +100,66 @@ class RetryAttemptTest {
 
         retry = new RetryAttempt(new HttpException(errorResponse(504)), 1, DEFAULT);
         Assertions.assertThat(retry.isRetry()).isTrue();
+    }
+
+    @Test
+    public void notRetryableHttp500Errors() {
+
+        // InfluxDB 1.x
+        notRetryable(500, "{\"error\":\"hinted handoff queue not empty\"}");
+        notRetryable(500, "{\"error\":\"partial write: field type conflict\\ndropped=1\"}");
+        notRetryable(500, "{\"error\":\"partial write: points beyond retention policy 'autogen' dropped=1\"}");
+        notRetryable(500, "{\"error\":\"points beyond retention policy dropped=1\"}");
+        notRetryable(500, "{\"error\":\"unable to parse 'h2o,location=coyote_creek': missing fields\"}");
+
+        // InfluxDB 2.x
+        notRetryable(500, "{\"code\":\"internal error\",\"message\":\"hinted handoff queue not empty\"}");
+        notRetryable(500, "{\"code\":\"internal error\",\"message\":\"partial write: field type conflict\"}");
+        notRetryable(500, "{\"code\":\"internal error\",\"message\":\"unable to parse line protocol\"}");
+    }
+
+    @Test
+    public void retryableHttp500Errors() {
+
+        retryable(500, "{\"error\":\"internal server error\"}");
+        retryable(500, "{\"code\":\"internal error\",\"message\":\"\"}");
+        retryable(500, "{\"code\":\"internal error\"}");
+
+        // not a JSON
+        retryable(500, "error");
+        retryable(500, "");
+        retryable(500, "<html><body>500 Internal Server Error</body></html>");
+
+        // the message is not the reported error
+        retryable(500, "{\"message\":\"write quota exceeded for bucket 'partial write'\"}");
+        retryable(500, "{\"code\":\"partial write\",\"message\":\"internal server error\"}");
+        retryable(500, "{\"message\":{\"message\":\"partial write\"}}");
+        retryable(500, "{\"errors\":[\"partial write\"]}");
+    }
+
+    @Test
+    public void notRetryableErrorsAppliedOnlyToHttp500() {
+
+        retryable(429, "{\"message\":\"write quota exceeded for bucket 'partial write'\"}", 10);
+        retryable(502, "{\"error\":\"partial write: field type conflict\"}");
+        retryable(503, "{\"error\":\"hinted handoff queue not empty\"}");
+        retryable(504, "{\"error\":\"unable to parse 'h2o': missing fields\"}");
+
+        // not retryable without the body filter
+        notRetryable(400, "{\"error\":\"partial write: field type conflict\"}");
+    }
+
+    @Test
+    public void errorBodyIsNotConsumed() {
+
+        Response<Object> response = errorResponse(500, "{\"message\":\"partial write: field type conflict\"}");
+
+        RetryAttempt retry = new RetryAttempt(new HttpException(response), 1, DEFAULT);
+        Assertions.assertThat(retry.isRetry()).isFalse();
+
+        // the body is used to create the error event
+        Assertions.assertThat(new InfluxException(new HttpException(response)).getMessage())
+                .isEqualTo("HTTP status code: 500; Message: partial write: field type conflict");
     }
 
     @Test
@@ -233,13 +294,46 @@ class RetryAttemptTest {
         RetryAttempt.setJitterRandomSupplier(null);
     }
 
+    private void notRetryable(final int httpErrorCode, final String body) {
+
+        RetryAttempt retry = new RetryAttempt(new HttpException(errorResponse(httpErrorCode, body)), 1, DEFAULT);
+
+        Assertions.assertThat(retry.isRetry())
+                .as("HTTP %d: %s", httpErrorCode, body)
+                .isFalse();
+    }
+
+    private void retryable(final int httpErrorCode, final String body) {
+        retryable(httpErrorCode, body, null);
+    }
+
+    private void retryable(final int httpErrorCode, final String body, final Integer retryAfter) {
+
+        Response<Object> response = errorResponse(httpErrorCode, body, retryAfter);
+        RetryAttempt retry = new RetryAttempt(new HttpException(response), 1, DEFAULT);
+
+        Assertions.assertThat(retry.isRetry())
+                .as("HTTP %d: %s", httpErrorCode, body)
+                .isTrue();
+    }
+
     @Nonnull
     private Response<Object> errorResponse(final int httpErrorCode) {
-        return errorResponse(httpErrorCode, null);
+        return errorResponse(httpErrorCode, (Integer) null);
+    }
+
+    @Nonnull
+    private Response<Object> errorResponse(final int httpErrorCode, final String body) {
+        return errorResponse(httpErrorCode, body, null);
     }
 
     @Nonnull
     private Response<Object> errorResponse(final Integer httpErrorCode, final Integer retryAfter) {
+        return errorResponse(httpErrorCode, "error", retryAfter);
+    }
+
+    @Nonnull
+    private Response<Object> errorResponse(final int httpErrorCode, final String body, final Integer retryAfter) {
 
         okhttp3.Response.Builder builder = new okhttp3.Response.Builder() //
                 .code(httpErrorCode)
@@ -247,12 +341,12 @@ class RetryAttemptTest {
                 .protocol(Protocol.HTTP_1_1)
                 .request(new Request.Builder().url("http://localhost/").build());
 
-        ResponseBody body = ResponseBody.create("error", MediaType.parse("application/json"));
+        ResponseBody responseBody = ResponseBody.create(body, MediaType.parse("application/json"));
 
         if (retryAfter != null) {
             builder.addHeader("Retry-After", retryAfter.toString());
         }
 
-        return Response.error(body, builder.build());
+        return Response.error(responseBody, builder.build());
     }
 }
