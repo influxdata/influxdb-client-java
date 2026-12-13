@@ -26,6 +26,9 @@ import java.io.InterruptedIOException;
 import java.net.ProtocolException;
 import java.net.SocketTimeoutException;
 import java.security.cert.CertificateException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -35,8 +38,13 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 
 import com.influxdb.client.WriteApi.RetryOptions;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import okhttp3.ResponseBody;
 import org.jetbrains.annotations.Nullable;
 import retrofit2.HttpException;
+import retrofit2.Response;
 
 /**
  * RetryConfiguration.
@@ -45,6 +53,18 @@ import retrofit2.HttpException;
  */
 public final class RetryAttempt {
     private static final Integer ABLE_TO_RETRY_ERROR = 429;
+    private static final Integer INTERNAL_SERVER_ERROR = 500;
+
+    /**
+     * Error messages that InfluxDB reports with the HTTP 500 status code for errors that are permanent
+     * or only informational. Retrying such a batch cannot succeed.
+     */
+    private static final List<String> NOT_RETRYABLE_ERROR_MESSAGES = Arrays.asList(
+            "hinted handoff queue not empty",
+            "partial write",
+            "points beyond retention policy",
+            "unable to parse");
+
     private static final Logger LOG = Logger.getLogger(AbstractWriteClient.class.getName());
     private static Supplier<Double> jitterRandomSupplier;
     private static Supplier<Double> retryRandomSupplier;
@@ -99,7 +119,14 @@ public final class RetryAttempt {
             //
             // Retry HTTP error codes >= 429
             //
-            return he.code() >= ABLE_TO_RETRY_ERROR;
+            if (he.code() < ABLE_TO_RETRY_ERROR) {
+                return false;
+            }
+
+            //
+            // Retry HTTP 500 unless InfluxDB reports an error that is permanent or only informational
+            //
+            return he.code() != INTERNAL_SERVER_ERROR || !isNotRetryableError(he.response());
         }
 
         if (throwable instanceof IOException) {
@@ -180,6 +207,59 @@ public final class RetryAttempt {
      */
     Throwable getThrowable() {
         return throwable;
+    }
+
+    /**
+     * Does InfluxDB report a permanent or only informational error for the specified unsuccessful response?
+     *
+     * @param response unsuccessful response
+     * @return true if the reported error message is not retryable otherwise false
+     */
+    private static boolean isNotRetryableError(@Nullable final Response<?> response) {
+
+        if (response == null) {
+            return false;
+        }
+
+        ResponseBody body = response.errorBody();
+        if (body == null) {
+            return false;
+        }
+
+        try {
+            //
+            // Only peek the body: it is read again to create the error event.
+            //
+            JsonElement json = JsonParser.parseString(body.source().peek().readUtf8());
+
+            if (!json.isJsonObject()) {
+                return false;
+            }
+
+            JsonObject jsonObject = json.getAsJsonObject();
+
+            // InfluxDB 2.x reports the error in "message", InfluxDB 1.x in "error"
+            return isNotRetryableMessage(jsonObject.get("message")) || isNotRetryableMessage(jsonObject.get("error"));
+
+        } catch (Exception e) {
+            LOG.log(Level.FINEST, "Can't parse the error message from the response.", e);
+            return false;
+        }
+    }
+
+    /**
+     * @param element value of the property with the error message
+     * @return true if the error message starts with one of the not retryable messages otherwise false
+     */
+    private static boolean isNotRetryableMessage(@Nullable final JsonElement element) {
+
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
+            return false;
+        }
+
+        String message = element.getAsString().trim().toLowerCase(Locale.ROOT);
+
+        return NOT_RETRYABLE_ERROR_MESSAGES.stream().anyMatch(message::startsWith);
     }
 
     @Nullable

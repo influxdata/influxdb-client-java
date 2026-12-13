@@ -43,6 +43,7 @@ import com.influxdb.client.write.events.WriteSuccessEvent;
 import com.influxdb.exceptions.BadRequestException;
 import com.influxdb.exceptions.ForbiddenException;
 import com.influxdb.exceptions.InfluxException;
+import com.influxdb.exceptions.InternalServerErrorException;
 import com.influxdb.exceptions.RequestEntityTooLargeException;
 import com.influxdb.exceptions.UnauthorizedException;
 
@@ -829,6 +830,66 @@ class WriteApiTest extends AbstractInfluxDBClientTest {
 
         Assertions.assertThat(mockServer.getRequestCount())
                 .isEqualTo(4);
+    }
+
+    @Test
+    void retryNotAppliedOnNotRetryableHttp500() {
+
+        List<String> errors = Arrays.asList(
+                "hinted handoff queue not empty",
+                "partial write: field type conflict",
+                "points beyond retention policy dropped=1",
+                "unable to parse 'h2o,location=coyote_creek': missing fields");
+
+        errors.forEach(error -> mockServer.enqueue(createErrorResponse(error, true, 500)));
+
+        writeApi = influxDBClient.makeWriteApi(WriteOptions.builder().batchSize(1).build());
+
+        WriteEventListener<WriteErrorEvent> listener = new WriteEventListener<>();
+        writeApi.listenEvents(WriteErrorEvent.class, listener);
+
+        WriteEventListener<WriteRetriableErrorEvent> retriableListener = new WriteEventListener<>();
+        writeApi.listenEvents(WriteRetriableErrorEvent.class, retriableListener);
+
+        for (String error : errors) {
+
+            writeApi.writePoint("b1", "org1", Point.measurement("h2o").addTag("location", "europe").addField("level", 2));
+
+            WriteErrorEvent event = listener.awaitCount(1).popValue();
+            Assertions.assertThat(event.getThrowable())
+                    .isInstanceOf(InternalServerErrorException.class)
+                    .hasMessage("HTTP status code: 500; Message: " + error);
+        }
+
+        // no retry
+        Assertions.assertThat(mockServer.getRequestCount()).isEqualTo(errors.size());
+        Assertions.assertThat(retriableListener.values).isEmpty();
+    }
+
+    @Test
+    void retryAppliedOnOtherHttp500() {
+
+        mockServer.enqueue(createErrorResponse("internal server error", true, 500));
+        mockServer.enqueue(createResponse("{}"));
+
+        writeApi = influxDBClient.makeWriteApi(WriteOptions.builder().batchSize(1).retryInterval(100).build());
+
+        WriteEventListener<WriteRetriableErrorEvent> retriableListener = new WriteEventListener<>();
+        writeApi.listenEvents(WriteRetriableErrorEvent.class, retriableListener);
+
+        WriteEventListener<WriteSuccessEvent> successListener = new WriteEventListener<>();
+        writeApi.listenEvents(WriteSuccessEvent.class, successListener);
+
+        writeApi.writePoint("b1", "org1", Point.measurement("h2o").addTag("location", "europe").addField("level", 2));
+
+        WriteRetriableErrorEvent event = retriableListener.awaitCount(1).popValue();
+        Assertions.assertThat(event.getThrowable())
+                .isInstanceOf(InternalServerErrorException.class)
+                .hasMessage("HTTP status code: 500; Message: internal server error");
+
+        successListener.awaitCount(1);
+
+        Assertions.assertThat(mockServer.getRequestCount()).isEqualTo(2);
     }
 
     @Test
