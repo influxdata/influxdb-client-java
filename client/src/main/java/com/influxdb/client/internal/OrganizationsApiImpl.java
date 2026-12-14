@@ -132,7 +132,7 @@ final class OrganizationsApiImpl extends AbstractRestClient implements Organizat
 
         PatchOrganizationRequest patch = new PatchOrganizationRequest()
                 .name(organization.getName())
-                .description(organization.getName());
+                .description(organization.getDescription());
 
         Call<Organization> orgCall = service
                 .patchOrgsID(organization.getId(), patch, null);
