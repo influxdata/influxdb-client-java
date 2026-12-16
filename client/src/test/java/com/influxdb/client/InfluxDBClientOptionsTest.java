@@ -121,6 +121,17 @@ class InfluxDBClientOptionsTest {
     }
 
     @Test
+    void emptyTokenInConnectionStringOverridesToken() {
+        InfluxDBClientOptions options = InfluxDBClientOptions.builder()
+                .authenticateToken("my-token".toCharArray())
+                .url("http://localhost:9999?token=")
+                .build();
+
+        Assertions.assertThat(options.getAuthScheme()).isEqualTo(InfluxDBClientOptions.AuthScheme.TOKEN);
+        Assertions.assertThat(options.getToken()).isEmpty();
+    }
+
+    @Test
     void keepBucketOrgSettingsIfAreBeforeURL() {
         InfluxDBClientOptions options = InfluxDBClientOptions.builder()
                 .bucket("my-bucket")

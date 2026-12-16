@@ -605,6 +605,21 @@ class InfluxDBClientTest extends AbstractInfluxDBClientTest {
     }
 
     @Test
+    public void emptyTokenDoesNotSendAuthorizationHeader() throws InterruptedException {
+        mockServer.enqueue(new MockResponse());
+
+        try (InfluxDBClient client = InfluxDBClientFactory.create(mockServer.url("/").toString(),
+                "".toCharArray())) {
+            client
+                    .getWriteApiBlocking()
+                    .writeRecord("my-bucket", "my-org", WritePrecision.NS, "record,tag=a value=1");
+
+            RecordedRequest request = mockServer.takeRequest();
+            Assertions.assertThat(request.getHeader("Authorization")).isNull();
+        }
+    }
+
+    @Test
     public void redactedAuthorizationHeader() {
 
         mockServer.enqueue(new MockResponse());
