@@ -85,9 +85,16 @@ class AuthenticateInterceptor implements Interceptor {
 
         if (InfluxDBClientOptions.AuthScheme.TOKEN.equals(influxDBClientOptions.getAuthScheme())) {
 
-            request = request.newBuilder()
-                    .header("Authorization", "Token " + string(influxDBClientOptions.getToken()))
-                    .build();
+            char[] token = influxDBClientOptions.getToken();
+
+            // An empty token means that the client is configured without authorization. Such a token must not be
+            // sent: InfluxDB rejects a request with a bare `Authorization: Token` header as 401 Unauthorized.
+            if (token != null && !isBlank(token)) {
+
+                request = request.newBuilder()
+                        .header("Authorization", "Token " + string(token))
+                        .build();
+            }
 
         } else if (InfluxDBClientOptions.AuthScheme.SESSION.equals(influxDBClientOptions.getAuthScheme())) {
 
@@ -184,5 +191,22 @@ class AuthenticateInterceptor implements Interceptor {
     @Nonnull
     private String string(final char[] password) {
         return String.valueOf(password);
+    }
+
+    /**
+     * Checks whether the {@code value} is empty or composed only of whitespace characters.
+     *
+     * @param value the value to check
+     * @return {@code true} if the value does not contain any non-whitespace character
+     */
+    private boolean isBlank(final char[] value) {
+
+        for (char character : value) {
+            if (!Character.isWhitespace(character)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

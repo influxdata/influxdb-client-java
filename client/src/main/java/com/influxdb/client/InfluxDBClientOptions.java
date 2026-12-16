@@ -459,6 +459,8 @@ public final class InfluxDBClientOptions {
 
         /**
          * Setup authorization by {@link AuthScheme#TOKEN}.
+         * <p>
+         * An empty token disables the authorization: the client does not send the {@code Authorization} header.
          *
          * @param token the token to use for the authorization
          * @return {@code this}

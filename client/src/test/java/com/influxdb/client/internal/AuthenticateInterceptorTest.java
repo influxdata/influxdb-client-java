@@ -309,6 +309,57 @@ class AuthenticateInterceptorTest extends AbstractMockServerTest {
     }
 
     @Test
+    void authorizationTokenEmpty() throws IOException, InterruptedException {
+
+        InfluxDBClientOptions options = InfluxDBClientOptions.builder()
+                .url(influxDB_URL)
+                .authenticateToken("".toCharArray())
+                .build();
+
+        Assertions.assertThat(options.getAuthScheme()).isEqualTo(InfluxDBClientOptions.AuthScheme.TOKEN);
+        Assertions.assertThat(options.getToken()).isEmpty();
+
+        assertNoAuthorizationHeader(options);
+    }
+
+    @Test
+    void authorizationTokenBlank() throws IOException, InterruptedException {
+
+        InfluxDBClientOptions options = InfluxDBClientOptions.builder()
+                .url(influxDB_URL)
+                .authenticateToken("  ".toCharArray())
+                .build();
+
+        assertNoAuthorizationHeader(options);
+    }
+
+    @Test
+    void authorizationTokenEmptyConnectionString() throws IOException, InterruptedException {
+
+        InfluxDBClientOptions options = InfluxDBClientOptions.builder()
+                .url(influxDB_URL + "?token=")
+                .build();
+
+        Assertions.assertThat(options.getAuthScheme()).isEqualTo(InfluxDBClientOptions.AuthScheme.TOKEN);
+        Assertions.assertThat(options.getToken()).isEmpty();
+
+        assertNoAuthorizationHeader(options);
+    }
+
+    @Test
+    void authorizationTokenEmptyConnectionStringOverridesToken() throws IOException, InterruptedException {
+
+        InfluxDBClientOptions options = InfluxDBClientOptions.builder()
+                .authenticateToken("xyz".toCharArray())
+                .url(influxDB_URL + "?token=")
+                .build();
+
+        Assertions.assertThat(options.getToken()).isEmpty();
+
+        assertNoAuthorizationHeader(options);
+    }
+
+    @Test
     void authorizationTokenSignout() throws IOException {
 
         InfluxDBClientOptions options = InfluxDBClientOptions.builder()
@@ -326,6 +377,25 @@ class AuthenticateInterceptorTest extends AbstractMockServerTest {
         Assertions.assertThat(mockServer.getRequestCount()).isEqualTo(0);
     }
 
+
+    private void assertNoAuthorizationHeader(@Nonnull final InfluxDBClientOptions options)
+            throws IOException, InterruptedException {
+
+        mockServer.enqueue(new MockResponse());
+
+        Request request = new Request.Builder()
+                .url(options.getUrl())
+                .get()
+                .build();
+
+        Response response = buildOkHttpClient(options).newCall(request).execute();
+        response.close();
+
+        Assertions.assertThat(mockServer.getRequestCount()).isEqualTo(1);
+
+        RecordedRequest recordedRequest = mockServer.takeRequest();
+        Assertions.assertThat(recordedRequest.getHeader("Authorization")).isNull();
+    }
 
     @Nonnull
     private OkHttpClient buildOkHttpClient(@Nonnull final InfluxDBClientOptions options) {
