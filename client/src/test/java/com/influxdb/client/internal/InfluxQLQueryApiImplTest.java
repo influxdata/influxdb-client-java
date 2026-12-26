@@ -696,4 +696,46 @@ class InfluxQLQueryApiImplTest {
 		List<InfluxQLQueryResult.Result> results = result.getResults();
 		Assertions.assertThat(results).hasSize(0);
 	}
+
+	@Test
+	public void deserializeStatementErrorJSON(){
+		// https://github.com/influxdata/influxdb-client-java/issues/956
+		// A failed statement (e.g. no DBRP mapping) is returned by the server with
+		// HTTP 200 as {"results":[{"statement_id":0,"error":"..."}]}.
+		String errorResponse = "{\"results\":[{\"statement_id\":0,"
+			+ "\"error\":\"no dbrp mappings found: db=nope, rp=, please check to make sure db and rp exist\"}]}";
+		InfluxQLQueryResult result = InfluxQLQueryApiImpl.readInfluxQLJsonResult(new StringReader(errorResponse), NO_CANCELLING, null);
+		List<InfluxQLQueryResult.Result> results = result.getResults();
+		Assertions.assertThat(results).hasSize(1);
+		Assertions.assertThat(results.get(0).getIndex()).isEqualTo(0);
+		Assertions.assertThat(results.get(0).getSeries()).isEmpty();
+		Assertions.assertThat(results.get(0).getError())
+			.isEqualTo("no dbrp mappings found: db=nope, rp=, please check to make sure db and rp exist");
+	}
+
+	@Test
+	public void deserializeSuccessfulStatementHasNoErrorJSON(){
+		String successResponse = "{\"results\":[{\"statement_id\":0,"
+			+ "\"series\":[{\"name\":\"m\",\"columns\":[\"time\",\"val\"],\"values\":[[1483225200,1]]}]}]}";
+		InfluxQLQueryResult result = InfluxQLQueryApiImpl.readInfluxQLJsonResult(new StringReader(successResponse), NO_CANCELLING, null);
+		List<InfluxQLQueryResult.Result> results = result.getResults();
+		Assertions.assertThat(results).hasSize(1);
+		Assertions.assertThat(results.get(0).getSeries()).hasSize(1);
+		Assertions.assertThat(results.get(0).getError()).isNull();
+	}
+
+	@Test
+	public void deserializeMixedStatementsJSON(){
+		// statement 0 succeeded, statement 1 failed - both must be visible to the caller
+		String mixedResponse = "{\"results\":["
+			+ "{\"statement_id\":0,\"series\":[{\"name\":\"m\",\"columns\":[\"time\"],\"values\":[[1483225200]]}]},"
+			+ "{\"statement_id\":1,\"error\":\"database not found\"}]}";
+		InfluxQLQueryResult result = InfluxQLQueryApiImpl.readInfluxQLJsonResult(new StringReader(mixedResponse), NO_CANCELLING, null);
+		List<InfluxQLQueryResult.Result> results = result.getResults();
+		Assertions.assertThat(results).hasSize(2);
+		Assertions.assertThat(results.get(0).getError()).isNull();
+		Assertions.assertThat(results.get(0).getSeries()).hasSize(1);
+		Assertions.assertThat(results.get(1).getError()).isEqualTo("database not found");
+		Assertions.assertThat(results.get(1).getSeries()).isEmpty();
+	}
 }
