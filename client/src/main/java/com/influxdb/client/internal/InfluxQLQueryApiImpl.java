@@ -378,6 +378,10 @@ public class InfluxQLQueryApiImpl extends AbstractQueryApi implements InfluxQLQu
           final JsonDeserializationContext ctx) throws JsonParseException {
             JsonObject eobj = elem.getAsJsonObject();
             int id = eobj.get("statement_id").getAsInt();
+            String error = null;
+            if (eobj.has("error") && !eobj.get("error").isJsonNull()) {
+                error = eobj.get("error").getAsString();
+            }
             List<InfluxQLQueryResult.Series> series = new ArrayList<>();
             JsonArray seriesArray = eobj.getAsJsonArray("series");
             if (seriesArray != null) {
@@ -432,7 +436,7 @@ public class InfluxQLQueryApiImpl extends AbstractQueryApi implements InfluxQLQu
                     series.add(serie);
                 }
             }
-            return new InfluxQLQueryResult.Result(id, series);
+            return new InfluxQLQueryResult.Result(id, series, error);
         }
     }
 }

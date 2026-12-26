@@ -83,6 +83,12 @@ public interface InfluxQLQueryApi {
     /**
      * Executes an InfluxQL query against the legacy endpoint.
      *
+     * <p>This method uses the default <code>Accept: application/csv</code> MIME type.
+     * A failed statement is not distinguishable from a successful one here: the server
+     * answers with HTTP 200 and an empty body, so the error message is lost. Use
+     * {@link #queryJSON(InfluxQLQuery)} and check {@link InfluxQLQueryResult.Result#getError()}
+     * to detect and read statement errors.</p>
+     *
      * @param influxQlQuery the query
      * @return the result
      */
@@ -126,6 +132,11 @@ public interface InfluxQLQueryApi {
      * Convenience method to specify use of the mime type <code>application/csv</code>
      * in the <code>Accept</code> header.  Result timestamps will be in the Epoch format.
      *
+     * <p>Statement errors are not visible with the CSV response format: the server
+     * answers with HTTP 200 and an empty body for a failed statement. Use
+     * {@link #queryJSON(InfluxQLQuery)} and check {@link InfluxQLQueryResult.Result#getError()}
+     * to detect and read statement errors.</p>
+     *
      * @param influxQLQuery the query
      * @return the result
      */
@@ -135,6 +146,11 @@ public interface InfluxQLQueryApi {
     /**
      * Convenience method to specify use of the mime type <code>application/csv</code>
      * in the <code>Accept</code> header.  Result timestamps will be in the Epoch format.
+     *
+     * <p>Statement errors are not visible with the CSV response format: the server
+     * answers with HTTP 200 and an empty body for a failed statement. Use
+     * {@link #queryJSON(InfluxQLQuery)} and check {@link InfluxQLQueryResult.Result#getError()}
+     * to detect and read statement errors.</p>
      *
      * @param influxQLQuery the query
      * @param valueExtractor a callback, to convert column values
@@ -146,6 +162,10 @@ public interface InfluxQLQueryApi {
     /**
      * Convenience method to specify use of the mime type <code>application/json</code>
      * in the <code>Accept</code> header.  Result timestamps will be in the RFC3339 format.
+     *
+     * <p>Unlike the CSV response format, a failed statement carries its error message in
+     * the JSON response; check {@link InfluxQLQueryResult.Result#getError()} on each result
+     * to detect statement errors.</p>
      *
      * @param influxQLQuery the query
      * @return the result

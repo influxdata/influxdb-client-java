@@ -59,11 +59,19 @@ public final class InfluxQLQueryResult {
 
         private final int index;
 
+        @Nullable
+        private final String error;
+
         public Result(final int index, @Nonnull final List<Series> series) {
+            this(index, series, null);
+        }
+
+        public Result(final int index, @Nonnull final List<Series> series, @Nullable final String error) {
             Arguments.checkNotNull(series, "series");
 
             this.index = index;
             this.series = series;
+            this.error = error;
         }
 
         /**
@@ -79,6 +87,22 @@ public final class InfluxQLQueryResult {
         @Nonnull
         public List<Series> getSeries() {
             return this.series;
+        }
+
+        /**
+         * The error message returned by the server when the statement failed,
+         * for example {@code "no dbrp mappings found: db=nope, rp=, please check to make sure db and rp exist"}.
+         *
+         * <p>Only populated for JSON responses ({@code queryJSON}); the CSV response
+         * format ({@code query} / {@code queryCSV}) returns an empty body for a failed
+         * statement, so this is always {@code null} in that case.</p>
+         *
+         * @return the statement error message, or {@code null} if the statement succeeded
+         *         or the response format does not carry statement errors
+         */
+        @Nullable
+        public String getError() {
+            return this.error;
         }
 
     }
